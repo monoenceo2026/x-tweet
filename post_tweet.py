@@ -50,6 +50,9 @@ START_DATE = date(2026, 7, 17)
 
 # Python字数のハード上限（save_tweets.py の MAX_LEN と揃える）。
 MAX_LEN = 280
+# 本文（URL・空白・改行を除く）の最低字数（save_tweets.py の MIN_BODY と揃える）。
+# 予備プールに残っている60字未満の一言は、2026-12レビューで最も伸びなかったため投稿しない。
+MIN_BODY = 60
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TWEETS_PATH = os.path.join(BASE_DIR, "tweets.json")
@@ -220,6 +223,10 @@ def main():
         # 長さ超過は投稿せず次候補へ（重み付き長は参考表示）。
         if len(text) > MAX_LEN:
             print(f"[SKIP] 上限超過（{len(text)}字 > {MAX_LEN}字）。次候補へ: {text[:24]}…")
+            continue
+        body = len(re.sub(r"\s+", "", URL_RE.sub("", text)))
+        if body < MIN_BODY:
+            print(f"[SKIP] 短すぎ（本文{body}字 < {MIN_BODY}字）。次候補へ: {text[:24]}…")
             continue
 
         attempted += 1

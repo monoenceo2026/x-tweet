@@ -4,7 +4,8 @@
 ツイート本文の生成は Claude Code のルーチン（＝Claudeのサブスク）が行い、
 考えた3件をこのスクリプトに渡して保存する。ここでは生成せず、検証と保存だけを行う:
 
-  - 文字数（後述）・NG表現・既存との重複を検証
+  - 文字数（後述。本文60字未満はエラー）・NG表現・既存との重複を検証
+  - 1行目の型（セリフ／数字）と「〜と思う」締めをチェック（警告のみ）
   - 本日分の queue.json（朝・昼・夜の3件）を書き出す
   - tweets.json（蓄積アーカイブ兼・予備プール）に追記する＝GitHub上でツイートが拡充される
 
@@ -41,6 +42,12 @@ MAX_LEN = 280
 X_STD_LIMIT = 280
 EXPECTED = 3
 BANNED = ["絶対に成功", "誰でも簡単", "必ず儲か", "100%成功"]
+# 本文（URL・空白・改行を除く）の最低字数。2026-12レビューで60字未満は最も伸びなかったため禁止。
+MIN_BODY = 60
+# 3本中この本数以上は、1行目を「セリフ」か「数字」で始める（警告のみ）。
+HOOK_MIN = 2
+# 場面のない持論になりやすい締め方（警告のみ）。
+OPINION_ENDINGS = ("と思う。", "と思います。", "が大事。", "が大事です。", "が大切。", "が大切です。")
 
 URL_RE = re.compile(r"https?://\S+")
 
@@ -59,6 +66,17 @@ def x_weighted_len(text):
         else:
             total += 1
     return total
+
+
+def body_len(text):
+    """URL・空白・改行を除いた本文の字数。"""
+    return len(re.sub(r"\s+", "", URL_RE.sub("", text)))
+
+
+def has_hook(text):
+    """1行目が「セリフ」で始まるか、数字を含むか。"""
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    return first.startswith("「") or bool(re.search(r"[0-9０-９]", first))
 
 
 def load_pool():
@@ -100,6 +118,12 @@ def validate(tweets, pool):
         if len(t) > MAX_LEN:
             errors.append(f"[{i}] 長すぎます（{len(t)}字 > 上限{MAX_LEN}字）: {t[:30]}…")
             continue
+        if body_len(t) < MIN_BODY:
+            errors.append(
+                f"[{i}] 短すぎます（本文{body_len(t)}字 < {MIN_BODY}字）。60字未満の一言は伸びないため禁止。"
+                f"セリフか数字から入る一場面（120〜200字）に書き直してください: {t[:30]}…"
+            )
+            continue
         hit = next((b for b in BANNED if b in t), None)
         if hit:
             errors.append(f"[{i}] NG表現「{hit}」を含む: {t[:30]}…")
@@ -113,8 +137,17 @@ def validate(tweets, pool):
                 f"[{i}] X換算{w}字（標準上限{X_STD_LIMIT}超）＝長文。"
                 f"X Premium 未加入だと投稿が弾かれます: {t[:24]}…"
             )
+        last = URL_RE.sub("", t).strip().splitlines()[-1].strip() if URL_RE.sub("", t).strip() else ""
+        if last.endswith(OPINION_ENDINGS):
+            warnings.append(f"[{i}] 「〜と思う／〜が大事」締め。場面（セリフ・数字・現場）が先にあるか確認: {t[:24]}…")
         seen.add(t)
         cleaned.append(t)
+    hooks = sum(has_hook(t) for t in cleaned)
+    if cleaned and hooks < min(HOOK_MIN, len(cleaned)):
+        warnings.append(
+            f"[型の注意] 1行目がセリフ（「）か数字で始まる投稿が{hooks}本だけです。"
+            f"3本中{HOOK_MIN}本以上にしてください（voice_profile.md §0）。"
+        )
     return cleaned, errors, warnings
 
 
@@ -138,7 +171,7 @@ def main():
         sys.exit(2)
 
     if warnings:
-        print("[注意] 長文（X換算280字超）が含まれます。X Premium 未加入なら該当枠は投稿されません:")
+        print("[注意] 次を確認してください（保存は行います）:")
         for w in warnings:
             print("  " + w)
 
@@ -158,7 +191,7 @@ def main():
 
     print(f"[OK] 本日（{queue['date']}）の3投稿を保存しました:")
     for i, t in enumerate(cleaned):
-        print(f"  [{i}] ({len(t)}字 / X換算{x_weighted_len(t)}字) {t}")
+        print(f"  [{i}] (本文{body_len(t)}字 / X換算{x_weighted_len(t)}字) {t}")
     print(f"[OK] queue.json を更新し、tweets.json に追記しました（総数 {len(pool)} 件）。")
 
 
